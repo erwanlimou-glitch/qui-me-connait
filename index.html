@@ -91,9 +91,11 @@ header.top .net{margin-left:auto;font-size:14px;color:var(--pink);display:flex;a
 .res{display:grid;gap:14px}
 .me{font-weight:800;font-size:19px;text-align:center}
 .foot{position:sticky;bottom:0;padding:14px 0 4px;margin-top:auto;background:linear-gradient(#b5122e00,var(--red) 26%)}
+.picks{display:grid;gap:8px}.pick{display:grid;grid-template-columns:30px 1fr;gap:10px;align-items:center;width:100%;min-height:48px;padding:8px 12px;border-radius:12px;background:#0003;text-align:left;font-weight:700;font-size:16px;line-height:1.25;overflow-wrap:anywhere}.pick i{display:grid;place-items:center;width:30px;height:30px;border-radius:50%;border:2px solid var(--pink);font-style:normal;font-weight:800}.pick[aria-pressed=true]{background:var(--cream);color:var(--ink)}.pick[aria-pressed=true] i{background:var(--sun);border-color:var(--sun)}
 details summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:800}
+summary::after{content:"+";margin-left:auto;font:400 26px/1 var(--t);color:var(--sun)}details[open] summary::after{content:"−"}
 .recap{display:grid;gap:12px;padding:0;margin:8px 0 0;list-style:none}.recap strong{color:var(--sun)}
-.toast{position:fixed;left:50%;bottom:28px;translate:-50%;background:var(--ink);color:var(--cream);padding:12px 20px;border-radius:14px;font-weight:700;z-index:9;max-width:90vw}
+.toast{position:fixed;left:50%;top:14px;translate:-50%;width:max-content;text-align:center;box-shadow:0 6px 0 #0003;background:var(--ink);color:var(--cream);padding:12px 20px;border-radius:14px;font-weight:700;z-index:9;max-width:90vw}
 .art{display:block;width:100%;height:auto;max-height:42vh;margin:0 auto}
 .lid{animation:lid 4s ease-in-out infinite;transform-origin:62px 118px}
 .pup{animation:look 5s ease-in-out infinite}
@@ -115,9 +117,9 @@ details summary{min-height:44px;display:flex;align-items:center;cursor:pointer;f
 </head>
 <body>
 <main id="app"><h1>Qui me connaît ?</h1><p class="soft">Ouverture du jeu…</p></main>
-<script src="mqtt.min.js?v=2"></script>
-<script src="qrcode.js?v=2"></script>
-<script src="questions.js?v=2"></script>
-<script src="jeu.js?v=2"></script>
+<script src="mqtt.min.js?v=3"></script>
+<script src="qrcode.js?v=3"></script>
+<script src="questions.js?v=3"></script>
+<script src="jeu.js?v=3"></script>
 </body>
 </html>

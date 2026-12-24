@@ -153,21 +153,51 @@ function classement(jusqua) { return votants().map(p => ({ ...p, ...points(p.pid
 const surs = pid => { const g = G(); let n = SURS; for (let i = 0; i < g.deck.length; i++) if (reponse(pid, i)?.[1]) n--; return n; };
 const pilote = () => G()?.hote === moi.id || aMoi(G()?.star?.pid);
 
-/* questionnaire de la vedette */
-function q(pid) { return quiz[pid] ||= { file: melange(BANQUE.map((_, i) => i)), fait: [], own: [{ t: "", v: true }, { t: "", v: true }, { t: "", v: true }], fini: false }; }
-const manque = z => z.fait.length < (G()?.cfg.n || 12) && z.file.length > 0;
+/* Questions choisies par le groupe. Repère : un nombre = la banque, "l3" = une idée libre, "t:…" = écrite par un joueur.
+   Chaque téléphone garde ses propositions dans SA fiche : deux personnes peuvent en ajouter en même temps. */
+const MAXCHOIX = 20;
+function choix() {
+  const g = G(), non = new Set((g?.sansq || []).map(cleq)), l = [];
+  for (const [k, d] of [...docs].sort((a, b) => a[0] < b[0] ? -1 : 1)) if (k[0] === "d") for (const id of Array.isArray(d.props) ? d.props : []) { if (intitule(id) && !non.has(cleq(id))) { non.add(cleq(id)); l.push(id); } }
+  return l.slice(0, MAXCHOIX);
+}
+const cleq = id => String(id).toLowerCase().trim();
+const intitule = id => typeof id === "number" ? BANQUE[id]?.[0] : id[0] === "l" ? LIBRES[+id.slice(1)] : id.startsWith("t:") ? id.slice(2) : "";
+const estChoisi = id => choix().some(x => cleq(x) === cleq(id));
+
+/* questionnaire de la vedette : fait = [[repère, réponse]] ; réponse = n° d'option, ou { r: vraie, f: [fausses] } */
+function q(pid) {
+  const z = quiz[pid] ||= { file: melange(BANQUE.map((_, i) => i)), fait: [], own: [{ t: "", v: true }, { t: "", v: true }, { t: "", v: true }], fini: false };
+  z.passe ||= []; z.vus ||= []; z.br ||= { r: "", f: ["", "", ""] };
+  return z;
+}
+function resteChoix(z) { const ok = new Set([...z.fait.map(x => x[0]), ...z.passe, ...z.vus].map(cleq)); return choix().filter(id => !ok.has(cleq(id))); }
+/* La question affichée ne change pas tant qu'elle n'est pas répondue, même si le groupe en ajoute une. */
+function courante(z) {
+  if (z.cur != null) return z.cur;
+  const c = resteChoix(z); let id = null;
+  if (c.length) id = c[0]; else if (z.fait.length < (G()?.cfg.n || 12) && z.file.length) id = z.file[0];
+  if (id != null) { z.cur = id; z.br = { r: "", f: ["", "", ""] }; }
+  return id;
+}
+const total = z => Math.max(G()?.cfg.n || 12, z.fait.length + resteChoix(z).length);
+function enregistre(z, rep) { const id = z.cur; z.fait.push([id, rep]); z.file = z.file.filter(i => i !== id); z.cur = null; progres(); }
 const phrase = (n, m, o) => { const p = o.slice(o.indexOf("|") + 1); return (p[0] === "=" ? p.slice(1) : m.replace("{o}", p)).replaceAll("{n}", n); };
 const libelle = o => o.split("|")[0];
 function paquet(pid) {
-  const g = G(), z = q(pid), n = nom(pid), base = z.fait.slice(-g.cfg.n);
-  const qcm = g.cfg.mode === "mix" ? new Set(melange(base.map((_, i) => i).filter(i => BANQUE[base[i][0]][2].length > 2)).slice(0, Math.round(base.length / 3))) : new Set();
-  const nb = base.length - qcm.size, vrais = Math.round(nb / 2) + (nb > 5 ? hasard(3) - 1 : 0);
-  const sorts = melange(Array.from({ length: nb }, (_, i) => i < vrais));
-  let cartes = base.map(([qi, oi], i) => {
-    const [qu, m, os] = BANQUE[qi], rep = libelle(os[oi]);
-    if (qcm.has(i)) return { k: "qcm", t: "Qu'a répondu " + n + " ?", q: qu, o: os.map(libelle), a: oi, r: rep };
-    const v = sorts.pop(), autres = os.map((_, j) => j).filter(j => j !== oi);
-    return { k: "vf", t: phrase(n, m, os[v ? oi : autres[hasard(autres.length)]]), q: qu, o: ["Vrai", "Faux"], a: v ? 0 : 1, r: rep };
+  const g = G(), z = q(pid), n = nom(pid), voulu = z.fait.filter(x => estChoisi(x[0]) || typeof x[0] !== "number"), autres = z.fait.filter(x => !voulu.includes(x));
+  const place = Math.max(0, g.cfg.n - voulu.length), base = voulu.concat(place ? autres.slice(-place) : []);
+  const fermees = base.filter(x => typeof x[0] === "number");
+  const qcm = g.cfg.mode === "mix" ? new Set(melange(fermees.filter(x => BANQUE[x[0]][2].length > 2)).slice(0, Math.round(fermees.length / 3))) : new Set();
+  const nb = fermees.length - qcm.size, vrais = Math.round(nb / 2) + (nb > 5 ? hasard(3) - 1 : 0);
+  const sorts = melange(Array.from({ length: nb }, (_, i) => i < vrais)), t = "Qu'a répondu " + n + " ?";
+  let cartes = base.map(x => {
+    const [id, rep] = x;
+    if (typeof id !== "number") { const o = melange([rep.r, ...rep.f]); return { k: "qcm", t, q: intitule(id), o, a: o.indexOf(rep.r), r: rep.r }; }
+    const [qu, m, os] = BANQUE[id], r = libelle(os[rep]);
+    if (qcm.has(x)) return { k: "qcm", t, q: qu, o: os.map(libelle), a: rep, r };
+    const v = sorts.pop(), aut = os.map((_, j) => j).filter(j => j !== rep);
+    return { k: "vf", t: phrase(n, m, os[v ? rep : aut[hasard(aut.length)]]), q: qu, o: ["Vrai", "Faux"], a: v ? 0 : 1, r };
   });
   cartes = melange(cartes);
   for (const o of z.own) if (o.t.trim()) cartes.splice(1 + hasard(cartes.length), 0, { k: "own", t: o.t.trim(), q: "", o: ["Vrai", "Faux"], a: o.v ? 0 : 1, r: "" });
@@ -197,17 +227,43 @@ const actions = {
   lancer() { const p = joueur(ui.star); if (!p) return; majG(g => { g.phase = "prep"; g.round++; g.star = { pid: p.pid, name: p.name, c: p.c }; g.deck = []; g.step = 0; g.vu = -1; }); ui.star = null; },
   salon() { majG(g => { g.phase = "salon"; g.deck = []; g.star = null; }); },
   preparer(v) { ui = { v: "quiz", pid: v }; dessine(); scrollTo(0, 0); },
-  choisir(v) { const z = q(ui.qp); z.fait.push([z.file.shift(), +v]); progres(); },
-  passer() { const z = q(ui.qp); z.file.push(z.file.shift()); garde(); dessine(); },
-  retour() { const z = q(ui.qp); const d = z.fait.pop(); if (d) z.file.unshift(d[0]); progres(); },
+  choisir(v) { enregistre(q(ui.qp), +v); },
+  libre() {
+    const z = q(ui.qp), r = z.br.r.trim(), f = []; for (const x of z.br.f) { const t = x.trim(); if (t && ![r, ...f].some(y => cleq(y) === cleq(t))) f.push(t); }
+    if (!r) { dit("Écris d'abord ta vraie réponse."); return $("#br-r")?.focus(); }
+    if (!f.length) { dit("Ajoute au moins une fausse réponse."); return $("#br-0")?.focus(); }
+    enregistre(z, { r, f });
+  },
+  passer() { const z = q(ui.qp), id = z.cur; if (estChoisi(id) || typeof id !== "number") z.passe.push(id); z.file = z.file.filter(i => i !== id); if (typeof id === "number") z.file.push(id); z.cur = null; garde(); dessine(); scrollTo(0, 0); },
+  retour() { const z = q(ui.qp); const d = z.fait.pop(); if (d) { z.cur = d[0]; if (typeof d[0] === "number") z.file.unshift(d[0]); z.br = d[1]?.r ? { r: d[1].r, f: [0, 1, 2].map(i => d[1].f[i] || "") } : { r: "", f: ["", "", ""] }; } progres(); },
+  choix() { ui = { v: "choix", star: ui.star }; dessine(); scrollTo(0, 0); },
+  finchoix() { ui = { v: "jeu", star: ui.star }; dessine(); },
+  bascule(v) {
+    const id = /^\d+$/.test(v) ? +v : v;
+    if (estChoisi(id)) {
+      if ((moi.props || []).some(x => cleq(x) === cleq(id))) majMoi(m => { m.props = m.props.filter(x => cleq(x) !== cleq(id)); });
+      if (estChoisi(id)) majG(g => { g.sansq = [...(g.sansq || []), id]; });
+    } else {
+      if (choix().length >= MAXCHOIX) return dit("Vous avez déjà " + MAXCHOIX + " questions.");
+      if ((G().sansq || []).some(x => cleq(x) === cleq(id))) majG(g => { g.sansq = g.sansq.filter(x => cleq(x) !== cleq(id)); });
+      if (!estChoisi(id)) majMoi(m => { m.props = [...(m.props || []), id]; });
+    }
+  },
+  proposer() {
+    let t = (ui.qtext || "").replace(/\s+/g, " ").trim().slice(0, 100); if (!t) { dit("Écris ta question."); return $("#qtext")?.focus(); }
+    if (!/[?!.…]$/.test(t)) t += " ?"; t = t[0].toUpperCase() + t.slice(1);
+    if (estChoisi("t:" + t)) return dit("Cette question y est déjà.");
+    if (choix().length >= MAXCHOIX) return dit("Vous avez déjà " + MAXCHOIX + " questions.");
+    actions.bascule("t:" + t); ui.qtext = ""; const e = $("#qtext"); if (e) e.value = ""; dit("Question ajoutée.");
+  },
   own(v) { const [i, b] = v.split(":"); q(ui.qp).own[i].v = b === "1"; garde(); dessine(); },
   fini() {
     const pid = ui.qp, z = q(pid), g = G(); z.fini = true;
     if (g.phase === "prep" && g.star.pid === pid) {
-      const deck = paquet(pid); delete quiz[pid]; quiz[pid] = Object.assign(q(pid), z.file.length >= 20 ? { file: melange(z.file) } : {}); ui = { v: "jeu" };
+      const deck = paquet(pid); delete quiz[pid]; quiz[pid] = Object.assign(q(pid), z.file.length >= 20 ? { file: melange(z.file) } : {}, { vus: [...z.vus, ...z.fait.map(x => x[0]).filter(estChoisi)] }); ui = { v: "jeu" };
       moi.prog = { ...moi.prog, [pid]: 0 }; majMoi(m => { const p = m.players.find(p => p.pid === pid); if (p) p.pret = 0; });
       majG(g => { g.phase = "jeu"; g.deck = deck; g.step = 0; g.vu = -1; g.liste = joueurs().map(p => p.pid).filter(x => x !== pid); });
-    } else { ui = { v: "jeu" }; majMoi(m => { const p = m.players.find(p => p.pid === pid); if (p) p.pret = z.fait.length; }); }
+    } else { ui = { v: "jeu" }; majMoi(m => { const p = m.players.find(p => p.pid === pid); if (p) p.pret = Math.max(z.fait.length, G().cfg.n); }); }
     scrollTo(0, 0);
   },
   cestmoi(v) { ui.main = v; dessine(); },
@@ -240,7 +296,7 @@ function entre(p) {
   if (!moi) moi = { id: rid(10), rev: 0, by: "", players: [], rep: null, prog: {} };
   if (creer) {
     code = Array.from(crypto.getRandomValues(new Uint32Array(5)), x => LETTRES[x % LETTRES.length]).join("");
-    docs = new Map([["g", { rev: 1, by: moi.id, hote: moi.id, phase: "salon", round: 0, star: null, cfg: { n: 12, mode: "vf", sec: 0 }, deck: [], step: 0, vu: -1, liste: [], exclus: [], passe: [] }]]);
+    docs = new Map([["g", { rev: 1, by: moi.id, hote: moi.id, phase: "salon", round: 0, star: null, cfg: { n: 12, mode: "vf", sec: 0 }, deck: [], step: 0, vu: -1, liste: [], exclus: [], passe: [], sansq: [] }]]);
     history.replaceState(null, "", "#" + code);
   }
   ui = { v: "jeu" };
@@ -297,28 +353,42 @@ ${chef ? gens : ""}</div>
       <div class="stack">${chef ? "" : gens}
       ${total.length ? `<section class="panel"><h3>Classement de la soirée</h3>${rang(total)}</section>` : ""}
       ${chef ? `<section class="panel stack">${seg("n", "Nombre d'affirmations", [[8, "8"], [12, "12"], [16, "16"], [20, "20"]])}${seg("mode", "Style", [["vf", "Vrai ou faux"], ["mix", "Avec des choix"]])}${seg("sec", "Temps par affirmation", [[0, "Libre"], [20, "20 s"], [40, "40 s"]])}</section>` : ""}
+      ${moi.players.length || chef ? `<button class="alt" data-a="choix">Choisir les questions${choix().length ? " (" + choix().length + ")" : ""}</button>` : ""}
       ${moi.players.map(p => { const pret = p.pret >= g.cfg.n; return `<button class="alt" data-a="preparer" data-v="${esc(p.pid)}">${pret ? "Revoir les réponses" : "Préparer les réponses"}${moi.players.length > 1 ? " : " + esc(p.name) : pret ? "" : " en avance"}</button>`; }).join("")}
       ${chef ? "" : `<div class="mid"><button class="link" data-a="commandes">Prendre les commandes</button></div>`}
       ${chef ? `<div class="foot"><button class="go" data-a="lancer" ${s && l.length > 1 ? "" : "disabled"}>${s ? "Lancer avec " + esc(s.name) + " en vedette" : "Choisis d'abord la vedette"}</button></div>` : ""}</div></div>`;
   },
 
   quiz() {
-    const pid = ui.qp = ui.v === "quiz" ? ui.pid : G().star.pid, z = q(pid), g = G(), n = g.cfg.n, vraie = g.phase === "prep" && g.star.pid === pid, nm = nom(pid);
+    const pid = ui.qp = ui.v === "quiz" ? ui.pid : G().star.pid, z = q(pid), g = G(), id = courante(z), n = total(z), vraie = g.phase === "prep" && g.star.pid === pid, nm = nom(pid);
     const passe = vraie && moi.players.length > 1 && ui.main !== pid;
     if (passe) return tete() + `<div class="narrow stack mid grow" style="align-content:center">${cadeau}<h2>${esc(nm)}, c'est toi la vedette</h2><p>Prends le téléphone et réponds sans montrer l'écran.</p><button class="go" data-a="cestmoi" data-v="${esc(pid)}">C'est moi</button></div>`;
     const haut = `<header class="top">${z.fait.length ? `<button class="link" data-a="retour">Question d'avant</button>` : ""}<span style="margin-left:auto">${esc(nm)}, ${Math.min(z.fait.length + 1, n)} sur ${n}</span></header><div class="pips">${Array.from({ length: n }, (_, i) => `<i class="${i < z.fait.length ? "on" : ""}"></i>`).join("")}</div>`;
-    if (manque(z)) {
-      const [qu, , os] = BANQUE[z.file[0]];
-      return haut + `<div class="narrow stack grow" style="align-content:center;gap:20px" data-k="q${z.file[0]}">${z.fait.length || !vraie ? "" : `<p class="mid soft">C'est toi la vedette ! Réponds franchement, sans montrer ton écran.</p>`}<h2 class="mid">${esc(qu)}</h2><div class="opts">${os.map((o, i) => `<button data-a="choisir" data-v="${i}">${esc(libelle(o))}</button>`).join("")}</div><div class="mid"><button class="link" data-a="passer">Une autre question</button>${vraie ? "" : `<br><button class="link" data-a="annuler">Continuer plus tard</button>`}</div></div>`;
+    if (id != null) {
+      const os = typeof id === "number" ? BANQUE[id][2] : null, br = z.br;
+      const champs = os ? `<div class="opts">${os.map((o, i) => `<button data-a="choisir" data-v="${i}">${esc(libelle(o))}</button>`).join("")}</div>`
+        : `<form class="stack" data-f="libre"><div><h3>Ta vraie réponse</h3><input type="text" id="br-r" data-i="br:r" maxlength="60" autocomplete="off" aria-label="Ta vraie réponse" placeholder="La vérité" value="${esc(br.r)}"></div>
+          <div class="panel stack" style="gap:10px;padding:14px"><h3 style="margin:0">Des fausses réponses, pour les piéger</h3>${br.f.map((f, i) => `<input type="text" id="br-${i}" data-i="br:${i}" maxlength="60" autocomplete="off" aria-label="Fausse réponse ${i + 1}" placeholder="${i ? "Une autre (facultatif)" : "Un mensonge crédible"}" value="${esc(f)}">`).join("")}</div><button class="go">Valider</button></form>`;
+      return haut + `<div class="narrow stack grow" style="align-content:center;gap:20px" data-k="q${esc(id)}">${z.fait.length || !vraie ? "" : `<p class="mid soft">C'est toi la vedette ! Réponds franchement, sans montrer ton écran.</p>`}<h2 class="mid">${esc(intitule(id))}</h2>${champs}<div class="mid"><button class="link" data-a="passer">Une autre question</button>${vraie ? "" : `<br><button class="link" data-a="annuler">Continuer plus tard</button>`}</div></div>`;
     }
     return `<header class="top"><button class="link" data-a="retour">Question d'avant</button></header><div class="narrow stack grow"><h2>Ajoute tes propres affirmations</h2><p class="soft">Facultatif, mais souvent le plus drôle. Écris une phrase vraie ou inventée sur toi.</p>
       ${z.own.map((o, i) => `<div class="panel stack" style="gap:10px;padding:14px" data-k="o${i}"><input type="text" id="own${i}" data-i="own:${i}" maxlength="110" autocomplete="off" aria-label="Affirmation ${i + 1}" placeholder="${["J'ai déjà dormi dans une gare", "Je sais jongler", "J'ai eu 3 poissons rouges"][i]}" value="${esc(o.t)}"><div class="seg"><button data-a="own" data-v="${i}:1" aria-pressed="${o.v}">C'est vrai</button><button data-a="own" data-v="${i}:0" aria-pressed="${!o.v}">C'est faux</button></div></div>`).join("")}
       <div class="foot"><button class="go" data-a="fini">${vraie ? "Lancer la partie" : "C'est prêt"}</button></div></div>`;
   },
 
+  choix() {
+    const l = choix(), bouton = id => { const on = estChoisi(id); return `<button class="pick" data-a="bascule" data-v="${esc(id)}" aria-pressed="${on}"><i>${on ? "✓" : "+"}</i><span>${esc(intitule(id))}</span></button>`; };
+    return tete() + `<div class="narrow stack grow"><div><h2>Vos questions</h2><p class="soft" style="margin-top:8px">Chaque vedette devra y répondre. Le jeu complète avec des questions au hasard.</p></div>
+      <form class="stack" data-f="proposer" style="gap:10px"><input type="text" id="qtext" data-i="qtext" maxlength="100" autocomplete="off" aria-label="Écris ta question" placeholder="Écris ta question" value="${esc(ui.qtext || "")}"><button class="alt">Ajouter cette question</button></form>
+      <section class="panel" data-k="choisies"><h3>${l.length ? pl(l.length, "question choisie", "questions choisies") : "Aucune question choisie"}</h3>${l.length ? `<div class="picks">${l.map(id => `<button class="pick" data-k="c${esc(cleq(id))}" data-a="bascule" data-v="${esc(id)}" aria-label="Retirer : ${esc(intitule(id))}"><i>✕</i><span>${esc(intitule(id))}</span></button>`).join("")}</div>` : `<p class="soft">Écris la tienne ou touche une idée ci-dessous.</p>`}</section>
+      <section class="panel" data-k="libres"><h3>Idées avec réponse libre</h3><div class="picks">${LIBRES.map((_, i) => bouton("l" + i)).join("")}</div></section>
+      ${THEMES.map(t => `<details class="panel" data-k="${esc(t.nom)}"><summary>${esc(t.nom)}</summary><div class="picks" style="margin-top:8px">${Array.from({ length: t.a - t.de }, (_, i) => bouton(t.de + i)).join("")}</div></details>`).join("")}
+      <div class="foot"><button class="go" data-a="finchoix">C'est bon</button></div></div>`;
+  },
+
   prep() {
-    const g = G(), p = joueur(g.star.pid), n = p?.prog || 0;
-    return tete() + `<div class="narrow stack mid grow" style="align-content:center">${cadeau}<h2>${esc(g.star.name)} répond à ses questions</h2><div class="pips">${Array.from({ length: g.cfg.n }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</div><p class="soft">${n >= g.cfg.n ? "Dernière touche en cours." : pl(n, "réponse") + " sur " + g.cfg.n}</p>
+    const g = G(), p = joueur(g.star.pid), n = p?.prog || 0, but = Math.max(g.cfg.n, choix().length);
+    return tete() + `<div class="narrow stack mid grow" style="align-content:center">${cadeau}<h2>${esc(g.star.name)} répond à ses questions</h2><div class="pips">${Array.from({ length: but }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</div><p class="soft">${n >= but ? "Dernière touche en cours." : pl(n, "réponse") + " sur " + but}</p>${moi.players.length ? `<button class="alt" data-a="choix">Lui poser une question de plus</button>` : ""}
     <p>Une bonne réponse vaut 1 point. « Sûr et certain » rapporte 2 points, mais une erreur en coûte 1. Tu en as ${SURS} par manche.</p>${pilote() ? `<button class="link" data-a="salon">Changer de vedette</button>` : ""}</div>`;
   },
 
@@ -393,7 +463,8 @@ function peint() {
     if (!g) v = "attente";
     else if (g.phase === "prep" && aMoi(g.star.pid)) v = "quiz";
     else if (v === "quiz" && g.phase === "salon") v = "quiz";
-    else { if (v === "quiz") ui = { v: "jeu" }; v = { salon: "salon", prep: "prep", jeu: "jeu", fin: "fin" }[g.phase] || "attente"; }
+    else if (v === "choix" && (g.phase === "salon" || g.phase === "prep")) v = "choix";
+    else { if (v === "quiz" || v === "choix") ui = { v: "jeu" }; v = { salon: "salon", prep: "prep", jeu: "jeu", fin: "fin" }[g.phase] || "attente"; }
   }
   const t = document.createElement("template"); t.innerHTML = `<div data-k="${v}" style="display:contents">${ecrans[v]()}</div>`;
   morph($("#app"), t.content);
@@ -409,6 +480,6 @@ setInterval(() => {
 
 document.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (!b || b.disabled) return; e.preventDefault(); actions[b.dataset.a]?.(b.dataset.v); });
 document.addEventListener("submit", e => { e.preventDefault(); actions[e.target.dataset.f]?.(); });
-document.addEventListener("input", e => { const k = e.target.dataset.i; if (!k) return; if (k.startsWith("own:")) { q(ui.qp).own[+k.slice(4)].t = e.target.value; garde(); } else ui[k] = e.target.value; });
+document.addEventListener("input", e => { const k = e.target.dataset.i; if (!k) return; if (k.startsWith("own:")) { q(ui.qp).own[+k.slice(4)].t = e.target.value; garde(); } else if (k.startsWith("br:")) { const b = q(ui.qp).br, i = k.slice(3); if (i === "r") b.r = e.target.value; else b.f[+i] = e.target.value; garde(); } else ui[k] = e.target.value; });
 addEventListener("hashchange", demarre);
 demarre();

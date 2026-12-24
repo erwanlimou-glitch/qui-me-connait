@@ -98,3 +98,36 @@ const DEJA = [
   ["Tu as déjà pris un bain de minuit ?", "pris un bain de minuit"],
 ];
 for (const [q, s] of DEJA) BANQUE.push([q, "", ["Oui|={n} a déjà " + s + ".", "Non|={n} n'a jamais " + s + "."]]);
+
+/* Thèmes de la banque, dans l'ordre ci-dessus : [nom, première question du thème] */
+const THEMES = [["Goûts", "Tes vacances idéales ?"], ["Quotidien", "Le matin, tu es comment ?"], ["Caractère", "Ton plus gros défaut ?"], ["Et si…", "Tu gagnes au Loto. Ton premier achat ?"], ["Noël", "Au réveillon, tu attends surtout…"], ["Tu as déjà…", DEJA[0][0]]]
+  .map(([nom, q]) => ({ nom, de: BANQUE.findIndex(b => b[0] === q) }));
+THEMES.forEach((t, i) => { t.a = i + 1 < THEMES.length ? THEMES[i + 1].de : BANQUE.length; });
+
+/* Idées de questions libres : la vedette écrit sa vraie réponse et des fausses. */
+const LIBRES = [
+  "Quel cadeau penses-tu recevoir ce soir ?",
+  "Quel cadeau rêves-tu de recevoir ?",
+  "Quel cadeau ne veux-tu surtout pas recevoir ?",
+  "Quel est le pire cadeau que tu as reçu ?",
+  "Quel est le plus beau cadeau que tu as reçu ?",
+  "Quel plat attends-tu le plus ce soir ?",
+  "Qui ira se coucher en premier ce soir ?",
+  "Qui fera la blague la plus nulle ce soir ?",
+  "Quelle résolution ne tiendras-tu pas l'an prochain ?",
+  "Quel était ton surnom dans l'enfance ?",
+  "Quelle est ta plus grosse bêtise d'enfance ?",
+  "Qui était ton idole à 15 ans ?",
+  "Quel a été ton premier petit boulot ?",
+  "Quel métier aurais-tu aimé faire ?",
+  "Quelle est ta plus grande honte ?",
+  "Quelle est ta plus grande peur ?",
+  "Quelle chanson écoutes-tu en cachette ?",
+  "Quel est ton plat préféré ?",
+  "Quel aliment refuses-tu de manger ?",
+  "Quel pays rêves-tu de visiter ?",
+  "Quel est ton talent caché ?",
+  "Quelle habitude des autres t'énerve le plus ?",
+  "Quel est le dernier mensonge que tu as dit ?",
+  "Que ferais-tu demain avec 10 000 € ?",
+];
