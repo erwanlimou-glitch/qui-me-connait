@@ -2,9 +2,10 @@
 /* Qui me connaît ?
    Chaque téléphone publie SA fiche (joueurs + réponses) ; la partie elle-même est une fiche commune « g ».
    Les fiches passent par des relais MQTT publics gratuits, chiffrées avec le code de la partie.
+   Les relais ne gardent rien : un téléphone qui arrive dit « allo » et les autres lui renvoient leurs fiches.
    À fiche égale, la révision la plus haute gagne : un téléphone qui revient de veille se remet à jour seul. */
 
-const RELAIS = window.QMC_RELAIS || ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+const RELAIS = window.QMC_RELAIS || [["wss://broker.emqx.io:8084/mqtt"], ["wss://public.cloud.shiftr.io", { username: "public", password: "public" }], ["wss://broker.hivemq.com:8884/mqtt"]];
 const LETTRES = "ABCDEFGHJKLMNPRSTUVWXYZ";
 const COULEURS = ["#1d7a5f", "#2563c9", "#d9701a", "#8e3fb5", "#d63f84", "#0c8799", "#6b7a1e", "#94502c", "#384a9c", "#b08a00"];
 const SURS = 3; // jetons « sûr et certain » par manche
@@ -63,11 +64,11 @@ async function connecte() {
   const n = net = { cl: [], stop: false };
   try { Object.assign(n, await derive(code)); } catch (e) { console.warn("chiffrement indisponible", e); return; }
   if (n !== net) return;
-  for (const url of RELAIS) {
-    const c = mqtt.connect(url, { protocolVersion: 5, clientId: "qmc_" + rid(12), clean: true, reconnectPeriod: 2500, connectTimeout: 9000, keepalive: 25, queueQoSZero: false });
-    const r = { c, vus: {}, pret: 0 };
+  for (const [url, acces] of RELAIS) {
+    const c = mqtt.connect(url, { protocolVersion: 4, clientId: "qmc_" + rid(12), clean: true, reconnectPeriod: 2500, connectTimeout: 12000, keepalive: 25, queueQoSZero: false, ...acces });
+    const r = { c, vus: {}, pret: 0, g: 0 };
     n.cl.push(r);
-    c.on("connect", () => { r.vus = {}; r.pret = 0; c.subscribe(n.sujet + "/#", { qos: 1 }, err => { if (!err) r.pret = Date.now(); dessine(); }); });
+    c.on("connect", () => { r.vus = {}; r.pret = 0; c.subscribe(n.sujet + "/#", { qos: 1 }, err => { if (!err) { r.pret = Date.now(); allo(r); pousse(r, "d/" + moi.id); } dessine(); }); });
     c.on("close", () => { if (r.pret) { r.pret = 0; dessine(); } });
     c.on("error", () => {});
     c.on("message", async (t, p) => {
@@ -75,29 +76,42 @@ async function connecte() {
         const k = t.slice(n.sujet.length + 1), u = Uint8Array.from(atob(new TextDecoder().decode(p)), x => x.charCodeAt(0));
         const j = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: u.slice(0, 12) }, n.key, u.slice(12))));
         if (n !== net) return;
+        if (k === "allo") { if (j.id !== moi.id) accueille(r); return; }
+        if (k === "g") { // quelqu'un a une vieille partie (retour de veille) : on lui renvoie la bonne
+          if (G() && cmp(j, G()) < 0) r.corr ||= setTimeout(() => { r.corr = 0; pousse(r, "g"); }, 200 + hasard(800));
+          else r.g = Date.now();
+        }
         if (!r.vus[k] || cmp(j, r.vus[k]) > 0) r.vus[k] = { rev: j.rev, by: j.by };
         recoit(k, j);
       } catch {}
     });
   }
   n.soin = setInterval(soigne, 2500);
+  n.pouls = setInterval(() => { for (const r of n.cl) if (r.pret && r.c.connected) { pousse(r, "d/" + moi.id); if (G()?.hote === moi.id || Date.now() - r.g > 25000) pousse(r, "g"); if (!G()) allo(r); } }, 9000);
 }
-function coupe() { if (!net) return; clearInterval(net.soin); for (const r of net.cl) try { r.c.end(true); } catch {} net = null; }
-async function pousse(r, k) {
-  const n = net, d = docs.get(k); if (!n?.key || !d || !r.c.connected) return;
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const x = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, n.key, new TextEncoder().encode(JSON.stringify(d))));
+/* Un nouveau venu : je lui renvoie ma fiche ; le créateur renvoie tout, un autre s'en charge s'il ne répond pas. */
+function accueille(r) {
+  if (G()?.hote === moi.id) { for (const k of docs.keys()) pousse(r, k); return; }
+  pousse(r, "d/" + moi.id);
+  const t = Date.now(); setTimeout(() => { if (r.g < t) for (const k of docs.keys()) if (k !== "d/" + moi.id) pousse(r, k); }, 500 + hasard(1200));
+}
+async function publie(r, k, objet) {
+  const n = net, iv = crypto.getRandomValues(new Uint8Array(12));
+  const x = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, n.key, new TextEncoder().encode(JSON.stringify(objet))));
   const u = new Uint8Array(12 + x.length); u.set(iv); u.set(x, 12);
   let s = ""; for (const b of u) s += String.fromCharCode(b);
-  if (r.c.connected) r.c.publish(n.sujet + "/" + k, btoa(s), { qos: 1, retain: true, properties: { messageExpiryInterval: 43200 } }, () => {});
+  if (n === net && r.c.connected) r.c.publish(n.sujet + "/" + k, btoa(s), { qos: 1 }, () => {});
 }
+const allo = r => publie(r, "allo", { id: moi.id });
+function coupe() { if (!net) return; clearInterval(net.soin); clearInterval(net.pouls); for (const r of net.cl) try { r.c.end(true); } catch {} net = null; }
+function pousse(r, k) { const d = docs.get(k); if (net?.key && d && r.c.connected) return publie(r, k, d); }
 function envoie(k) { for (const r of net?.cl || []) if (r.pret) pousse(r, k); }
 /* Répare : renvoie à chaque relais les fiches qu'il n'a pas, ou qu'il a en plus vieux. */
 function soigne() {
   for (const r of net?.cl || []) {
     if (!r.pret || !r.c.connected || Date.now() - r.pret < 1800) continue;
     for (const [k, d] of docs) {
-      if (k !== "g" && k !== "d/" + moi.id && G()?.hote !== moi.id) continue;
+      if (k !== "g" && k !== "d/" + moi.id) continue;
       if (!r.vus[k] || cmp(d, r.vus[k]) > 0) pousse(r, k);
     }
   }

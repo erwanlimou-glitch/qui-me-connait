@@ -9,4 +9,4 @@ Jouer : https://erwanlimou-glitch.github.io/qui-me-connait/
 - `questions.js` : les questions, à modifier ou compléter librement
 - `mqtt.min.js`, `qrcode.js`, `*.woff2` : bibliothèques et polices libres
 
-Le dépôt ne contient aucun prénom ni aucune réponse. Pendant une partie, les échanges sont chiffrés avec le code de la partie, passent par deux relais publics gratuits (EMQX et HiveMQ) et expirent au bout de 12 heures.
+Le dépôt ne contient aucun prénom ni aucune réponse. Pendant une partie, les échanges sont chiffrés avec le code de la partie, passent par des relais publics gratuits (EMQX, shiftr.io et HiveMQ), qui ne les conservent pas. Chaque téléphone garde sa partie en mémoire dans son navigateur.
