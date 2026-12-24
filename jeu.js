@@ -168,10 +168,24 @@ const estChoisi = id => choix().some(x => cleq(x) === cleq(id));
 /* questionnaire de la vedette : fait = [[repère, réponse]] ; réponse = n° d'option, ou { r: vraie, f: [fausses] } */
 function q(pid) {
   const z = quiz[pid] ||= { file: melange(BANQUE.map((_, i) => i)), fait: [], own: [{ t: "", v: true }, { t: "", v: true }, { t: "", v: true }], fini: false };
-  z.passe ||= []; z.vus ||= []; z.br ||= { r: "", f: ["", "", ""] };
+  z.pid = pid; z.passe ||= []; z.vus ||= []; z.br ||= { r: "", f: ["", "", ""] };
   return z;
 }
-function resteChoix(z) { const ok = new Set([...z.fait.map(x => x[0]), ...z.passe, ...z.vus].map(cleq)); return choix().filter(id => !ok.has(cleq(id))); }
+/* Idées au hasard : le téléphone de la vedette tire ses idées et le note dans sa fiche (tires),
+   pour que les autres vedettes de la soirée en reçoivent d'autres. */
+const nbIdees = () => G()?.cfg.libres || 0;
+const idees = pid => (moi.tir?.[pid] || []).slice(0, nbIdees());
+function pioche(z, nb, secours) {
+  const pris = new Set([...choix(), ...z.vus, ...z.passe, ...z.fait.map(x => x[0]), ...(moi.tir?.[z.pid] || [])].map(cleq)), deja = new Set([...docs].flatMap(([k, d]) => k[0] === "d" && Array.isArray(d.tires) ? d.tires : []));
+  const l = melange(LIBRES.map((_, i) => "l" + i).filter(id => !pris.has(id)));
+  return l.filter(id => !deja.has(id)).concat(secours ? l.filter(id => deja.has(id)) : []).slice(0, nb);
+}
+function tire(z) {
+  const a = moi.tir?.[z.pid] || [], nb = nbIdees() - a.length; if (nb <= 0) return;
+  const l = pioche(z, nb, true); if (l.length) majMoi(m => { m.tir = { ...m.tir, [z.pid]: [...a, ...l] }; m.tires = [...(m.tires || []), ...l]; });
+}
+function requis(z) { const l = choix(), v = new Set(l.map(cleq)); return l.concat(idees(z.pid).filter(id => !v.has(id))); }
+function resteChoix(z) { const ok = new Set([...z.fait.map(x => x[0]), ...z.passe, ...z.vus].map(cleq)); return requis(z).filter(id => !ok.has(cleq(id))); }
 /* La question affichée ne change pas tant qu'elle n'est pas répondue, même si le groupe en ajoute une. */
 function courante(z) {
   if (z.cur != null) return z.cur;
@@ -234,7 +248,12 @@ const actions = {
     if (!f.length) { dit("Ajoute au moins une fausse réponse."); return $("#br-0")?.focus(); }
     enregistre(z, { r, f });
   },
-  passer() { const z = q(ui.qp), id = z.cur; if (estChoisi(id) || typeof id !== "number") z.passe.push(id); z.file = z.file.filter(i => i !== id); if (typeof id === "number") z.file.push(id); z.cur = null; garde(); dessine(); scrollTo(0, 0); },
+  passer() {
+    const z = q(ui.qp), id = z.cur;
+    if (idees(z.pid).includes(id) && !estChoisi(id)) { // une idée tirée au sort est remplacée par une autre
+      const [n] = pioche(z, 1); if (n) { z.cur = null; z.passe.push(id); majMoi(m => { m.tir[z.pid] = m.tir[z.pid].map(x => x === id ? n : x); m.tires = [...m.tires, n]; }); return scrollTo(0, 0); }
+    }
+    if (estChoisi(id) || typeof id !== "number") z.passe.push(id); z.file = z.file.filter(i => i !== id); if (typeof id === "number") z.file.push(id); z.cur = null; garde(); dessine(); scrollTo(0, 0); },
   retour() { const z = q(ui.qp); const d = z.fait.pop(); if (d) { z.cur = d[0]; if (typeof d[0] === "number") z.file.unshift(d[0]); z.br = d[1]?.r ? { r: d[1].r, f: [0, 1, 2].map(i => d[1].f[i] || "") } : { r: "", f: ["", "", ""] }; } progres(); },
   choix() { ui = { v: "choix", star: ui.star }; dessine(); scrollTo(0, 0); },
   finchoix() { ui = { v: "jeu", star: ui.star }; dessine(); },
@@ -260,8 +279,8 @@ const actions = {
   fini() {
     const pid = ui.qp, z = q(pid), g = G(); z.fini = true;
     if (g.phase === "prep" && g.star.pid === pid) {
-      const deck = paquet(pid); delete quiz[pid]; quiz[pid] = Object.assign(q(pid), z.file.length >= 20 ? { file: melange(z.file) } : {}, { vus: [...z.vus, ...z.fait.map(x => x[0]).filter(estChoisi)] }); ui = { v: "jeu" };
-      moi.prog = { ...moi.prog, [pid]: 0 }; majMoi(m => { const p = m.players.find(p => p.pid === pid); if (p) p.pret = 0; });
+      const deck = paquet(pid); delete quiz[pid]; quiz[pid] = Object.assign(q(pid), z.file.length >= 20 ? { file: melange(z.file) } : {}, { vus: [...z.vus, ...z.fait.map(x => x[0]).filter(id => typeof id !== "number" || estChoisi(id))] }); ui = { v: "jeu" };
+      moi.prog = { ...moi.prog, [pid]: 0 }; moi.tir = { ...moi.tir, [pid]: [] }; majMoi(m => { const p = m.players.find(p => p.pid === pid); if (p) p.pret = 0; });
       majG(g => { g.phase = "jeu"; g.deck = deck; g.step = 0; g.vu = -1; g.liste = joueurs().map(p => p.pid).filter(x => x !== pid); });
     } else { ui = { v: "jeu" }; majMoi(m => { const p = m.players.find(p => p.pid === pid); if (p) p.pret = Math.max(z.fait.length, G().cfg.n); }); }
     scrollTo(0, 0);
@@ -296,7 +315,7 @@ function entre(p) {
   if (!moi) moi = { id: rid(10), rev: 0, by: "", players: [], rep: null, prog: {} };
   if (creer) {
     code = Array.from(crypto.getRandomValues(new Uint32Array(5)), x => LETTRES[x % LETTRES.length]).join("");
-    docs = new Map([["g", { rev: 1, by: moi.id, hote: moi.id, phase: "salon", round: 0, star: null, cfg: { n: 12, mode: "vf", sec: 0 }, deck: [], step: 0, vu: -1, liste: [], exclus: [], passe: [], sansq: [] }]]);
+    docs = new Map([["g", { rev: 1, by: moi.id, hote: moi.id, phase: "salon", round: 0, star: null, cfg: { n: 12, mode: "vf", sec: 0, libres: 0 }, deck: [], step: 0, vu: -1, liste: [], exclus: [], passe: [], sansq: [] }]]);
     history.replaceState(null, "", "#" + code);
   }
   ui = { v: "jeu" };
@@ -342,7 +361,7 @@ const ecrans = {
     const g = G(), l = joueurs(), chef = g.hote === moi.id, s = ui.star && joueur(ui.star), h = docs.get("d/" + g.hote)?.players?.[0]?.name;
     const cum = {}; for (const m of g.passe || []) for (const [pid, n, c, pts] of m.s) (cum[pid] ||= { pid, name: n, c, pts: 0 }).pts += pts;
     const total = Object.values(cum).sort((a, b) => b.pts - a.pts);
-    const seg = (k, t, os) => `<div><h3>${t}</h3><div class="seg" role="group">${os.map(([v, lb]) => `<button data-a="cfg" data-v="${k}:${v}" aria-pressed="${String(g.cfg[k]) === String(v)}">${lb}</button>`).join("")}</div></div>`;
+    const seg = (k, t, os) => `<div><h3>${t}</h3><div class="seg" role="group">${os.map(([v, lb]) => `<button data-a="cfg" data-v="${k}:${v}" aria-pressed="${String(g.cfg[k] ?? 0) === String(v)}">${lb}</button>`).join("")}</div></div>`;
     const gens = `<section><h2 class="mid" style="margin:12px 0 4px">${chef ? (l.length < 2 ? "On attend les autres" : "Qui est la vedette ?") : "Dans la partie"}</h2>
       <p class="mid soft" style="margin-bottom:12px">${chef ? (l.length < 2 ? "Il faut être au moins deux." : "Touche la personne qui va répondre sur sa vie.") : h ? esc(h) + " choisit la vedette et lance la manche." : "La manche va bientôt commencer."}</p>
       <div class="boules">${l.map(p => ui.retire && chef ? `<div class="boule" data-k="x${esc(p.pid)}" style="--c:${COULEURS[p.c]}"><b>${esc([...p.name][0].toUpperCase())}</b>${esc(p.name)}<button class="x" data-a="exclure" data-v="${esc(p.pid)}" aria-label="Retirer ${esc(p.name)}">✕</button></div>` : boule(p, { a: chef ? "vedette" : "", sel: ui.star === p.pid, cl: ui.star === p.pid ? "sel" : "", sous: p.pret >= g.cfg.n ? "a déjà répondu" : aMoi(p.pid) ? "ici" : "" })).join("")}</div>
@@ -352,7 +371,7 @@ const ecrans = {
 ${chef ? gens : ""}</div>
       <div class="stack">${chef ? "" : gens}
       ${total.length ? `<section class="panel"><h3>Classement de la soirée</h3>${rang(total)}</section>` : ""}
-      ${chef ? `<section class="panel stack">${seg("n", "Nombre d'affirmations", [[8, "8"], [12, "12"], [16, "16"], [20, "20"]])}${seg("mode", "Style", [["vf", "Vrai ou faux"], ["mix", "Avec des choix"]])}${seg("sec", "Temps par affirmation", [[0, "Libre"], [20, "20 s"], [40, "40 s"]])}</section>` : ""}
+      ${chef ? `<section class="panel stack">${seg("n", "Nombre d'affirmations", [[8, "8"], [12, "12"], [16, "16"], [20, "20"]])}${seg("libres", "Idées au hasard par vedette", [[0, "Non"], [3, "3"], [5, "5"], [8, "8"]])}${seg("mode", "Style", [["vf", "Vrai ou faux"], ["mix", "Avec des choix"]])}${seg("sec", "Temps par affirmation", [[0, "Libre"], [20, "20 s"], [40, "40 s"]])}</section>` : ""}
       ${moi.players.length || chef ? `<button class="alt" data-a="choix">Choisir les questions${choix().length ? " (" + choix().length + ")" : ""}</button>` : ""}
       ${moi.players.map(p => { const pret = p.pret >= g.cfg.n; return `<button class="alt" data-a="preparer" data-v="${esc(p.pid)}">${pret ? "Revoir les réponses" : "Préparer les réponses"}${moi.players.length > 1 ? " : " + esc(p.name) : pret ? "" : " en avance"}</button>`; }).join("")}
       ${chef ? "" : `<div class="mid"><button class="link" data-a="commandes">Prendre les commandes</button></div>`}
@@ -360,7 +379,7 @@ ${chef ? gens : ""}</div>
   },
 
   quiz() {
-    const pid = ui.qp = ui.v === "quiz" ? ui.pid : G().star.pid, z = q(pid), g = G(), id = courante(z), n = total(z), vraie = g.phase === "prep" && g.star.pid === pid, nm = nom(pid);
+    const pid = ui.qp = ui.v === "quiz" ? ui.pid : G().star.pid; tire(q(pid)); const z = q(pid), g = G(), id = courante(z), n = total(z), vraie = g.phase === "prep" && g.star.pid === pid, nm = nom(pid);
     const passe = vraie && moi.players.length > 1 && ui.main !== pid;
     if (passe) return tete() + `<div class="narrow stack mid grow" style="align-content:center">${cadeau}<h2>${esc(nm)}, c'est toi la vedette</h2><p>Prends le téléphone et réponds sans montrer l'écran.</p><button class="go" data-a="cestmoi" data-v="${esc(pid)}">C'est moi</button></div>`;
     const haut = `<header class="top">${z.fait.length ? `<button class="link" data-a="retour">Question d'avant</button>` : ""}<span style="margin-left:auto">${esc(nm)}, ${Math.min(z.fait.length + 1, n)} sur ${n}</span></header><div class="pips">${Array.from({ length: n }, (_, i) => `<i class="${i < z.fait.length ? "on" : ""}"></i>`).join("")}</div>`;
@@ -387,7 +406,7 @@ ${chef ? gens : ""}</div>
   },
 
   prep() {
-    const g = G(), p = joueur(g.star.pid), n = p?.prog || 0, but = Math.max(g.cfg.n, choix().length);
+    const g = G(), p = joueur(g.star.pid), n = p?.prog || 0, but = Math.max(g.cfg.n, choix().length + nbIdees());
     return tete() + `<div class="narrow stack mid grow" style="align-content:center">${cadeau}<h2>${esc(g.star.name)} répond à ses questions</h2><div class="pips">${Array.from({ length: but }, (_, i) => `<i class="${i < n ? "on" : ""}"></i>`).join("")}</div><p class="soft">${n >= but ? "Dernière touche en cours." : pl(n, "réponse") + " sur " + but}</p>${moi.players.length ? `<button class="alt" data-a="choix">Lui poser une question de plus</button>` : ""}
     <p>Une bonne réponse vaut 1 point. « Sûr et certain » rapporte 2 points, mais une erreur en coûte 1. Tu en as ${SURS} par manche.</p>${pilote() ? `<button class="link" data-a="salon">Changer de vedette</button>` : ""}</div>`;
   },
